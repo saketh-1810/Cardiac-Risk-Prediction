@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+data/ptb-xl/
+ptb-xl-1.0.3/
+ptb-xl-1.0.3.zip
+*.dat
+*.hea
+.DS_Store
+Thumbs.db
