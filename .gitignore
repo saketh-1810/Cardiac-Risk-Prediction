@@ -3,9 +3,10 @@ __pycache__/
 *.pyc
 *.pyo
 .pytest_cache/
+data/
 data/ptb-xl/
 ptb-xl-1.0.3/
-ptb-xl-1.0.3.zip
+*.zip
 *.dat
 *.hea
 .DS_Store
