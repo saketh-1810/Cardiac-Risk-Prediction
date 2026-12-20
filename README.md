@@ -1,109 +1,313 @@
-# PTB-XL 12-Lead ECG Multi-Label Risk Estimation & Interpretability
+# Cardiac Risk Estimation from 12-Lead ECG
 
-> **⚠️ Medical & Safety Disclaimer:**  
-> This repository is an **educational and research prototype** only. It is **not** a medical device, has **not** been clinically validated or cleared by any regulatory body, and must **never** be used for clinical diagnosis, triage, or patient management.
+An educational machine-learning project that analyses a **12-lead ECG signal** and estimates the likelihood of five broad ECG diagnostic categories.
 
-An end-to-end, reproducible medical machine learning pipeline and interactive Streamlit demo built around the **PTB-XL 12-lead ECG dataset** (PhysioNet v1.0.3), featuring a clean synthetic 12-lead ECG fallback generator so the full training, evaluation, testing, and UI pipeline works out of the box even before downloading the PhysioNet dataset.
+The project includes two models:
+- **LightGBM** – a traditional machine-learning model that works with features extracted from the ECG.
+- **1D ResNet** – a deep-learning model that learns patterns directly from the ECG waveform.
 
-## Key Features
+It also includes a Streamlit app where you can explore ECG signals, compare model outputs, and view explanations.
 
-1. **Leakage-Free Data Pipeline (`src/data/`)**:
-   - PhysioNet PTB-XL downloader & verifier (`wfdb` + `pandas`) mapping `scp_codes` via `scp_statements.csv` to the 5 diagnostic superclasses: `NORM`, `MI`, `STTC`, `CD`, `HYP`.
-   - Strict patient-disjoint splitting using PTB-XL's `strat_fold` (Folds 1–8 Train, Fold 9 Validation, Fold 10 Test) with automated `patient_id` leakage assertions.
-   - Zero-phase Butterworth bandpass filtering (`0.5–40 Hz`), per-lead z-score normalization, and configurable wearable/motion artifact injection (baseline drift, 50/60 Hz powerline hum, EMG noise, lead dropout).
-   - Built-in physiological 12-lead synthetic ECG fallback generator (`src/data/synthetic.py`).
-
-2. **Two Distinct Model Families (`src/models/`)**:
-   - **Classical ML Baseline**: One-vs-Rest `LightGBM` (or `LogisticRegression`) on engineered time-domain, frequency-domain (FFT band power ratios), morphological (heart rate, RR variability, Sokolow-Lyon proxy), and demographic (`age`, `sex`) features (`src/features/extract.py`).
-   - **Deep Learning**: 1D ResNet (`ECGResNet1D`) on raw `(12, 1000)` waveforms with **MC-Dropout uncertainty** and **OOD / signal-quality flagging**.
-
-3. **Calibration & Interpretability (`src/evaluation/`)**:
-   - Macro & weighted **AUROC**, **PR-AUC**, **F1** at validation-tuned thresholds, **Expected Calibration Error (ECE)**, and **reliability diagrams**.
-   - **1D Grad-CAM** temporal saliency overlays + **per-lead attribution** for the 1D ResNet, and **SHAP / feature importances** for the LightGBM baseline.
-
-4. **Interactive Demo App (`app.py`)**:
-   - Pick a held-out Fold-10 test ECG, generate custom synthetic/OOD waveforms, or upload a 12-lead CSV / WFDB (`.hea` + `.dat`) snippet.
-   - Toggle synthetic noise and filtering, inspect the 12-lead waveform grid + Grad-CAM highlight overlay, compare 1D ResNet vs. LightGBM probabilities with uncertainty & OOD alerts, and review benchmark calibration plots.
+> **Important medical disclaimer**
+>
+> This is a student/research prototype, not a medical device. It has not been clinically validated or approved for diagnosis. Do not use its predictions to make medical decisions.
 
 ---
 
-## Project Structure
+## 1. What does the project do?
+
+An ECG records the electrical activity of the heart. A standard 12-lead ECG captures this activity from 12 different viewpoints.
+
+This project takes a 12-lead ECG recording and estimates the presence of one or more of these five categories:
+
+| Short name | Meaning |
+|---|---|
+| NORM | Normal ECG |
+| MI | Myocardial Infarction |
+| STTC | ST/T Change |
+| CD | Conduction Disturbance |
+| HYP | Hypertrophy |
+
+This is a **multi-label classification** task. That means a recording can be associated with more than one category at the same time.
+
+The model outputs probabilities. These are model estimates, not confirmed diagnoses.
+
+---
+
+## 2. How does it work?
+
+The overall process is:
 
 ```text
-├── app.py                              # Interactive Streamlit demo app
-├── requirements.txt                    # Python dependencies
-├── src/
-│   ├── config.py                       # Leads, superclasses, folds, paths
-│   ├── train.py                        # End-to-end training & evaluation CLI
-│   ├── data/
-│   │   ├── download.py                 # PhysioNet PTB-XL download & SCP mapping
-│   │   ├── preprocessing.py            # Bandpass filter, norm, noise injection
-│   │   ├── splits.py                   # Patient-disjoint strat_fold splitter
-│   │   └── synthetic.py                # Synthetic 12-lead ECG & OOD generator
-│   ├── features/
-│   │   └── extract.py                  # Time/freq/morphology + demographic features
-│   ├── models/
-│   │   ├── baseline.py                 # LightGBM / LogisticRegression baseline
-│   │   └── resnet1d.py                 # 1D ResNet + MC-Dropout + OOD scoring
-│   └── evaluation/
-│       ├── metrics.py                  # AUROC, PR-AUC, F1, ECE, reliability plots
-│       └── explainability.py           # 1D Grad-CAM, lead attribution, SHAP
-├── notebooks/
-│   └── ptbxl_exploration_and_eval.ipynb
-├── tests/
-│   ├── test_preprocessing.py
-│   ├── test_splits.py
-│   └── test_inference.py
-└── artifacts/                          # Saved models, metrics, reliability plots
+12-lead ECG recording
+        |
+        v
+Preprocessing
+(filtering and normalization)
+        |
+        +--------------------------+
+        |                          |
+        v                          v
+Feature extraction             Raw ECG waveform
+        |                          |
+        v                          v
+LightGBM model                 1D ResNet model
+        |                          |
+        +-------------+------------+
+                      |
+                      v
+          Predicted category probabilities
+                      |
+                      v
+       Explanations, uncertainty and signal checks
+                      |
+                      v
+              Streamlit dashboard
 ```
+
+### Step 1 – Get the ECG data
+
+The main dataset used by the project is **PTB-XL**, a publicly available collection of 12-lead ECG recordings.
+
+If PTB-XL is not available locally, the training pipeline can generate synthetic ECG signals. These are computer-generated examples for testing the pipeline. They are **not real patient recordings** and results from synthetic data should not be treated as clinical performance.
+
+### Step 2 – Preprocess the signal
+
+Before a model analyses an ECG, the signal is prepared:
+- A bandpass filter keeps the selected frequency range and reduces unwanted signal components.
+- Each lead is normalized so that its values are on a more comparable scale.
+- The app can also add simulated noise, such as baseline drift, powerline interference, muscle noise and lead dropout, to demonstrate how signal quality can affect predictions.
+
+### Step 3 – Run two models
+
+**LightGBM:** The project first extracts numerical information from each ECG lead. Examples include signal variation, amplitude, frequency-band power, heart-rate-related features and basic demographic inputs. LightGBM uses these features to estimate the five category probabilities.
+
+**1D ResNet:** This deep-learning model receives the ECG waveform directly. Its convolutional layers learn patterns across time and across the 12 leads.
+
+### Step 4 – Check the output
+
+The project also includes:
+- **MC Dropout:** runs the ResNet multiple times with dropout enabled to estimate how much its predictions vary.
+- **Signal-quality / OOD checks:** flags some unusual inputs, such as flat leads, extreme amplitudes, excessive high-frequency noise or signals that differ from the training representation.
+- **Grad-CAM:** highlights time regions that influenced a selected ResNet output.
+- **Lead attribution:** shows which ECG leads contributed more strongly to the selected output.
+- **SHAP / feature explanations:** shows important extracted features for the LightGBM model.
+- **Calibration metrics:** evaluates whether predicted probabilities are reasonably aligned with observed labels.
+
+These explanations and flags are experimental aids. They do not prove that a prediction is correct or explain a clinical cause.
 
 ---
 
-## Quickstart Commands
+## 3. Technologies used
 
-### 1. Create Environment & Install Dependencies
+- **Python** – main programming language
+- **NumPy and Pandas** – numerical operations and data handling
+- **SciPy** – ECG filtering and signal processing
+- **scikit-learn** – machine-learning utilities and evaluation
+- **LightGBM** – classical machine-learning model
+- **PyTorch** – 1D ResNet deep-learning model
+- **Streamlit** – interactive web application
+- **Plotly and Matplotlib** – visualizations
+- **WFDB** – reading ECG records in PhysioNet format
+- **SHAP** – feature-importance explanations
+
+---
+
+## 4. Project structure
+
+```text
+Cardiac-Risk-Prediction/
+|
+|-- app.py
+|-- requirements.txt
+|
+|-- src/
+|   |-- config.py
+|   |-- train.py
+|   |
+|   |-- data/
+|   |   |-- download.py
+|   |   |-- preprocessing.py
+|   |   |-- splits.py
+|   |   |-- synthetic.py
+|   |
+|   |-- features/
+|   |   |-- extract.py
+|   |
+|   |-- models/
+|   |   |-- baseline.py
+|   |   |-- resnet1d.py
+|   |
+|   |-- evaluation/
+|       |-- metrics.py
+|       |-- explainability.py
+|
+|-- notebooks/
+|-- tests/
+|-- artifacts/
+```
+
+**What the main files do:**
+
+| File / folder | Purpose |
+|---|---|
+| `app.py` | Runs the Streamlit dashboard and displays predictions and visualizations. |
+| `requirements.txt` | Lists the Python packages needed to run the project. |
+| `src/config.py` | Stores shared settings such as ECG lead names, sampling rate and output categories. |
+| `src/train.py` | Loads data, trains both models, evaluates them and saves the resulting model files. |
+| `src/data/download.py` | Loads and checks the PTB-XL dataset. |
+| `src/data/preprocessing.py` | Filters, normalizes and optionally adds noise to ECG signals. |
+| `src/data/splits.py` | Separates records into training, validation and test sets while checking patient separation. |
+| `src/data/synthetic.py` | Generates synthetic ECG signals when real data is unavailable. |
+| `src/features/extract.py` | Converts ECG waveforms into numerical features for LightGBM. |
+| `src/models/baseline.py` | Defines and trains the LightGBM baseline model. |
+| `src/models/resnet1d.py` | Defines the 1D ResNet and its prediction, uncertainty and signal-check functions. |
+| `src/evaluation/metrics.py` | Calculates model-performance and calibration metrics. |
+| `src/evaluation/explainability.py` | Creates Grad-CAM, lead attribution and feature explanations. |
+| `notebooks/` | Contains notebook-based exploration and evaluation. |
+| `tests/` | Contains tests for important parts of the pipeline. |
+| `artifacts/` | Stores trained models, metrics, plots and saved demo records. |
+
+---
+
+## 5. How to run the project
+
+### Requirements
+
+Install Python 3.10 or newer. Python 3.11 is a suitable choice.
+
+### Step 1 – Download the repository
+
+Clone it using Git:
+
+```bash
+git clone https://github.com/saketh-1810/Cardiac-Risk-Prediction.git
+cd Cardiac-Risk-Prediction
+```
+
+Or download the repository as a ZIP file from GitHub and extract it.
+
+### Step 2 – Create a virtual environment
+
+**Windows (PowerShell):**
+
 ```powershell
-python -m venv .venv
+py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
+```
+
+If you use Command Prompt instead:
+
+```bat
+.venv\Scripts\activate
+```
+
+### Step 3 – Install the required packages
+
+```bash
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 2. Train & Evaluate Models
-Run with automatic fallback (uses local PTB-XL if downloaded, otherwise generates patient-disjoint synthetic 12-lead ECGs):
-```powershell
-python -m src.train --epochs 15
+### Step 4 – Train the models
+
+```bash
+python -m src.train
 ```
 
-To download PTB-XL from PhysioNet first (optional; full 100 Hz dataset is ~3 GB, or pass `max_records` in Python):
-```powershell
-python -c "from src.data.download import download_ptbxl; download_ptbxl(max_records=2000)"
-python -m src.train --data-source ptbxl --epochs 20
+By default, the program checks whether PTB-XL is available in the expected local data folder. If it is not available, it uses generated synthetic ECG data.
+
+To explicitly use synthetic data:
+
+```bash
+python -m src.train --data-source synthetic
 ```
 
-### 3. Run Unit Tests
-```powershell
-pytest -v
+To use a locally downloaded PTB-XL dataset:
+
+```bash
+python -m src.train --data-source ptbxl
 ```
 
-### 4. Launch the Interactive Demo App
-```powershell
+You can change the number of training epochs. For example:
+
+```bash
+python -m src.train --epochs 20
+```
+
+Training can take some time, especially for the deep-learning model. A GPU can speed up training when a compatible PyTorch setup is available.
+
+### Step 5 – Start the dashboard
+
+After training has created the required files in `artifacts/`, run:
+
+```bash
 streamlit run app.py
 ```
 
----
-
-## Artifacts & Reproducibility
-
-- **Committed Checkpoint (`287fd96`)**: The weights and metrics currently stored in `artifacts/` represent an **`n = 1,000` record, 3-epoch PTB-XL smoke-test checkpoint** (`train = 739`, `val = 131`, `test = 130`; LightGBM `0.8446` Macro AUROC / `0.1132` ECE; 1D ResNet `0.8625` Macro AUROC / `0.1511` ECE) so the demo app boots immediately after cloning.
-- **Full-Dataset Benchmark**: On the full PTB-XL dataset, the LightGBM baseline reaches **0.8866 Macro AUROC** and **0.0773 ECE**. To reproduce full-dataset training locally, ensure `data/ptb-xl/` is populated and run:
-  ```powershell
-  python -m src.train --data-source ptbxl --epochs 20
-  ```
+Streamlit will print a local URL in the terminal. Open that URL in your browser.
 
 ---
 
-## Dataset Attribution
+## 6. Using the dashboard
 
-If using the real PTB-XL dataset, please cite:
-- Wagner, P., Strodthoff, N., Bousseljot, R.-D., Kreiseler, D., Lunze, F. I., Samek, W., & Schaeffter, T. (2020). *PTB-XL, a large publicly available electrocardiography dataset*. Scientific Data, 7(1), 154. https://doi.org/10.1038/s41597-020-0495-6
-- Goldberger, A., et al. (2000). *PhysioBank, PhysioToolkit, and PhysioNet: Components of a new research resource for complex physiologic signals*. Circulation, 101(23), e215–e220.
+The app provides three ECG input options:
+
+1. **Test Fold Record** – select one of the saved held-out test records, if available.
+2. **Synthetic / OOD Generator** – create a synthetic ECG pattern or an unusual signal such as white noise or a flatline.
+3. **Upload CSV / WFDB** – upload a 12-lead ECG as a CSV file or as matching WFDB `.hea` and `.dat` files.
+
+You can then:
+- Adjust simulated noise and preprocessing settings.
+- View the 12-lead ECG waveform.
+- Select a lead and view the Grad-CAM highlight.
+- Compare LightGBM and ResNet probabilities.
+- Inspect uncertainty, signal-quality alerts and feature explanations.
+- View saved evaluation metrics and calibration plots.
+
+---
+
+## 7. Understanding model evaluation
+
+The training pipeline reports several metrics:
+
+- **AUROC:** measures how well a model separates positive and negative examples across different thresholds.
+- **PR-AUC:** summarizes the precision-recall trade-off; useful when categories are imbalanced.
+- **F1-score:** combines precision and recall at a chosen threshold.
+- **ECE (Expected Calibration Error):** measures how closely predicted confidence matches observed accuracy.
+
+The project uses separate training, validation and test folds. For PTB-XL, folds 1–8 are used for training, fold 9 for validation and fold 10 for testing. The code also checks that the same patient does not appear in more than one split.
+
+For a fair comparison, use the metrics generated from the same dataset and training run. Synthetic-data results and PTB-XL results should be clearly distinguished.
+
+---
+
+## 8. Dataset and citation
+
+The real ECG dataset used in this project is **PTB-XL**.
+
+Wagner, P., Strodthoff, N., Bousseljot, R.-D., Kreiseler, D., Lunze, F. I., Samek, W., & Schaeffter, T. (2020). *PTB-XL, a large publicly available electrocardiography dataset*. Scientific Data, 7, 154.
+
+https://doi.org/10.1038/s41597-020-0495-6
+
+Dataset page: https://physionet.org/content/ptb-xl/1.0.3/
+
+Please follow the dataset's license and citation requirements when using or redistributing it.
+
+---
+
+## 9. Current limitations
+
+- This project is intended for learning and research, not clinical use.
+- Synthetic ECGs are generated examples and cannot replace real clinical data.
+- Model performance depends on the dataset, labels, preprocessing and training setup.
+- An OOD or signal-quality warning does not guarantee that every problematic signal will be detected.
+- Grad-CAM and feature-importance plots are approximate model explanations, not medical evidence.
+- Results should be independently reproduced and clinically validated before any real-world medical application could be considered.
+
+---
+
+## Author
+
+**Saketh**  
+GitHub: https://github.com/saketh-1810
