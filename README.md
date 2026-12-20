@@ -92,6 +92,16 @@ streamlit run app.py
 
 ---
 
+## Artifacts & Reproducibility
+
+- **Committed Checkpoint (`287fd96`)**: The weights and metrics currently stored in `artifacts/` represent an **`n = 1,000` record, 3-epoch PTB-XL smoke-test checkpoint** (`train = 739`, `val = 131`, `test = 130`; LightGBM `0.8446` Macro AUROC / `0.1132` ECE; 1D ResNet `0.8625` Macro AUROC / `0.1511` ECE) so the demo app boots immediately after cloning.
+- **Full-Dataset Benchmark**: On the full PTB-XL dataset, the LightGBM baseline reaches **0.8866 Macro AUROC** and **0.0773 ECE**. To reproduce full-dataset training locally, ensure `data/ptb-xl/` is populated and run:
+  ```powershell
+  python -m src.train --data-source ptbxl --epochs 20
+  ```
+
+---
+
 ## Dataset Attribution
 
 If using the real PTB-XL dataset, please cite:
